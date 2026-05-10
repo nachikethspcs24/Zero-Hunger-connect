@@ -43,9 +43,10 @@ localPort = 8000
 externalPort = 8000
 
 [deployment]
-deploymentTarget = "static"
-build = ["pnpm", "run", "build"]
+deploymentTarget = "autoscale"
+build = ["bash", "-c", "npm install && pnpm install && pnpm run build"]
 publicDir = "dist"
+run = ["node", "backend/server.js"]
 
 [userenv]
 
