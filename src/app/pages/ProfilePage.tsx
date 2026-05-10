@@ -40,15 +40,15 @@ export function ProfilePage() {
       {/* Profile Card */}
       <Card>
         <CardContent className="pt-6">
-          <div className="flex items-start gap-6 mb-6">
+          <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4 sm:gap-6 mb-6 text-center sm:text-left">
             <img
               src={user.avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${user.name}`}
               alt={user.name}
-              className="w-24 h-24 rounded-full"
+              className="w-20 h-20 sm:w-24 sm:h-24 rounded-full object-cover flex-shrink-0"
             />
-            <div className="flex-1">
-              <h2 className="text-2xl font-bold text-gray-900 mb-2">{user.name}</h2>
-              <div className="flex items-center gap-2 mb-3">
+            <div className="flex-1 min-w-0">
+              <h2 className="text-xl sm:text-2xl font-bold text-gray-900 mb-2 break-words">{user.name}</h2>
+              <div className="flex items-center justify-center sm:justify-start gap-2 mb-3 flex-wrap">
                 <Badge className={`${getRoleColor(user.role)}`}>
                   {user.role.charAt(0).toUpperCase() + user.role.slice(1)}
                 </Badge>
@@ -56,9 +56,9 @@ export function ProfilePage() {
                   Member since {formatDate(user.createdAt)}
                 </span>
               </div>
-              <p className="text-gray-600">{roleDescriptions[user.role]}</p>
+              <p className="text-gray-600 text-sm sm:text-base">{roleDescriptions[user.role]}</p>
             </div>
-            <Button variant="outline">Edit Profile</Button>
+            <Button variant="outline" className="sm:self-start">Edit Profile</Button>
           </div>
 
           <div className="grid md:grid-cols-2 gap-6 mb-6">

@@ -1,0 +1,29 @@
+{
+  "name": "Zero Hunger Connect",
+  "short_name": "ZHConnect",
+  "description": "Ending food waste, feeding hope — connect donors, volunteers, and receivers.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#16a34a",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "https://api.dicebear.com/7.x/shapes/svg?seed=zhc&size=192",
+      "sizes": "192x192",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "https://api.dicebear.com/7.x/shapes/svg?seed=zhc&size=512",
+      "sizes": "512x512",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "categories": ["food", "social", "utilities"],
+  "shortcuts": [
+    { "name": "Browse Donations", "url": "/browse", "description": "See available food donations" },
+    { "name": "Donate Food", "url": "/donate", "description": "Post a food donation" }
+  ]
+}
