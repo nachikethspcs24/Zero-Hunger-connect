@@ -1,80 +1,73 @@
-// Authentication controller — handles register, login, logout, and profile
 const jwt = require('jsonwebtoken');
-const User = require('../models/User');
+const bcrypt = require('bcryptjs');
+const { pool } = require('../config/db');
 
-/**
- * Generate a signed JWT token for the given user ID.
- * Expires in 30 days.
- */
 const generateToken = (id) => {
-  return jwt.sign({ id }, process.env.JWT_SECRET, {
-    expiresIn: '30d',
-  });
+  return jwt.sign({ id }, process.env.JWT_SECRET, { expiresIn: '30d' });
 };
 
-/**
- * Format a Mongoose user document into the shape the frontend expects.
- * Mirrors the TypeScript User interface in src/app/types/index.ts.
- */
-const formatUser = (user) => ({
-  id: user._id.toString(),
-  name: user.name,
-  email: user.email,
-  role: user.role,
-  phone: user.phone,
-  location: user.location,
-  avatar: user.avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(user.name)}`,
-  createdAt: user.createdAt.toISOString(),
+const formatUser = (row) => ({
+  id: String(row.id),
+  name: row.name,
+  email: row.email,
+  role: row.role,
+  phone: row.phone || '',
+  location: {
+    lat: parseFloat(row.location_lat),
+    lng: parseFloat(row.location_lng),
+    address: row.location_address || '',
+  },
+  avatar: row.avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(row.name)}`,
+  createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at,
 });
 
-// POST /api/auth/register
 const register = async (req, res) => {
   try {
     const { name, email, password, role, phone, address } = req.body;
 
-    // Validate required fields
     if (!name || !email || !password || !role) {
       return res.status(400).json({ success: false, message: 'Name, email, password and role are required' });
     }
 
-    // Check if email is already registered
-    const existingUser = await User.findOne({ email: email.toLowerCase() });
-    if (existingUser) {
+    const existing = await pool.query('SELECT id FROM users WHERE email = $1', [email.toLowerCase()]);
+    if (existing.rows.length > 0) {
       return res.status(400).json({ success: false, message: 'An account with this email already exists' });
     }
 
-    // Build a random location offset so map markers don't all overlap
+    const salt = await bcrypt.genSalt(10);
+    const hashedPassword = await bcrypt.hash(password, salt);
+
     const latOffset = (Math.random() - 0.5) * 0.1;
     const lngOffset = (Math.random() - 0.5) * 0.1;
+    const avatar = `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(name)}`;
 
-    const user = await User.create({
-      name,
-      email,
-      password,
-      role,
-      phone: phone || '',
-      location: {
-        lat: 12.9716 + latOffset,
-        lng: 77.5946 + lngOffset,
-        address: address || '',
-      },
-      avatar: `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(name)}`,
-    });
+    const result = await pool.query(
+      `INSERT INTO users (name, email, password, role, phone, location_lat, location_lng, location_address, avatar)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       RETURNING id, name, email, role, phone, location_lat, location_lng, location_address, avatar, created_at`,
+      [
+        name,
+        email.toLowerCase(),
+        hashedPassword,
+        role,
+        phone || '',
+        12.9716 + latOffset,
+        77.5946 + lngOffset,
+        address || '',
+        avatar,
+      ]
+    );
 
-    const token = generateToken(user._id);
+    const user = result.rows[0];
+    const token = generateToken(user.id);
 
-    res.status(201).json({
-      success: true,
-      token,
-      user: formatUser(user),
-    });
+    res.status(201).json({ success: true, token, user: formatUser(user) });
   } catch (error) {
     console.error('Register error:', error);
     res.status(500).json({ success: false, message: 'Server error during registration' });
   }
 };
 
-// POST /api/auth/login
 const login = async (req, res) => {
   try {
     const { email, password } = req.body;
@@ -83,46 +76,46 @@ const login = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Email and password are required' });
     }
 
-    // Fetch user with password field (excluded by default via `select: false`)
-    const user = await User.findOne({ email: email.toLowerCase() }).select('+password');
-    if (!user) {
+    const result = await pool.query(
+      'SELECT id, name, email, password, role, phone, location_lat, location_lng, location_address, avatar, created_at FROM users WHERE email = $1',
+      [email.toLowerCase()]
+    );
+
+    if (result.rows.length === 0) {
       return res.status(401).json({ success: false, message: 'Invalid email or password' });
     }
 
-    const isMatch = await user.matchPassword(password);
+    const user = result.rows[0];
+    const isMatch = await bcrypt.compare(password, user.password);
+
     if (!isMatch) {
       return res.status(401).json({ success: false, message: 'Invalid email or password' });
     }
 
-    const token = generateToken(user._id);
-
-    res.json({
-      success: true,
-      token,
-      user: formatUser(user),
-    });
+    const token = generateToken(user.id);
+    res.json({ success: true, token, user: formatUser(user) });
   } catch (error) {
     console.error('Login error:', error);
     res.status(500).json({ success: false, message: 'Server error during login' });
   }
 };
 
-// GET /api/auth/me — returns the currently authenticated user
 const getMe = async (req, res) => {
   try {
-    const user = await User.findById(req.user._id);
-    if (!user) {
+    const result = await pool.query(
+      'SELECT id, name, email, role, phone, location_lat, location_lng, location_address, avatar, created_at FROM users WHERE id = $1',
+      [req.user.id]
+    );
+    if (result.rows.length === 0) {
       return res.status(404).json({ success: false, message: 'User not found' });
     }
-    res.json({ success: true, user: formatUser(user) });
+    res.json({ success: true, user: formatUser(result.rows[0]) });
   } catch (error) {
     console.error('GetMe error:', error);
     res.status(500).json({ success: false, message: 'Server error' });
   }
 };
 
-// POST /api/auth/logout — client-side token removal is sufficient for JWT,
-// but this endpoint provides a clean way to confirm logout server-side.
 const logout = async (req, res) => {
   res.json({ success: true, message: 'Logged out successfully' });
 };

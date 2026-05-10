@@ -1,33 +1,20 @@
-// Dashboard controller — user-specific stats and aggregated platform impact data
-const Donation = require('../models/Donation');
-const Request = require('../models/Request');
-const User = require('../models/User');
+const { pool } = require('../config/db');
 
-// GET /api/dashboard — fetch user-specific dashboard data based on their role
 const getDashboardData = async (req, res) => {
   try {
-    const user = req.user;
-    const userId = user._id;
+    const userId = req.user.id;
 
-    // Fetch role-relevant data in parallel for performance
-    const [myDonations, myRequests, availableDonations] = await Promise.all([
-      // Donations created by this user (donors/NGOs)
-      Donation.find({ donorId: userId }).sort({ createdAt: -1 }).limit(3),
-      // Requests sent by this user (receivers/NGOs)
-      Request.find({ receiverId: userId }).sort({ createdAt: -1 }).limit(3),
-      // Available donations for browsing
-      Donation.find({ status: 'available' }).sort({ createdAt: -1 }).limit(3),
+    const [myDonationsRes, myRequestsRes, availableDonationsRes, completedRes] = await Promise.all([
+      pool.query('SELECT * FROM donations WHERE donor_id=$1 ORDER BY created_at DESC LIMIT 3', [userId]),
+      pool.query('SELECT * FROM requests WHERE receiver_id=$1 ORDER BY created_at DESC LIMIT 3', [userId]),
+      pool.query(`SELECT * FROM donations WHERE status='available' ORDER BY created_at DESC LIMIT 3`),
+      pool.query(`SELECT * FROM donations WHERE donor_id=$1 AND status IN ('delivered','claimed','picked_up')`, [userId]),
     ]);
 
-    // Calculate real impact stats from actual data
-    const completedDonations = await Donation.find({
-      donorId: userId,
-      status: { $in: ['delivered', 'claimed', 'picked_up'] },
-    });
-
-    // Estimate impact: each kg of food = ~2 meals, 0.75 kg CO2 reduced
+    const completedDonations = completedRes.rows;
     const totalKgEquivalent = completedDonations.reduce((sum, d) => {
-      const kgFactor = d.unit === 'kg' ? d.quantity : d.unit === 'lbs' ? d.quantity * 0.453 : d.quantity * 0.3;
+      const qty = parseFloat(d.quantity);
+      const kgFactor = d.unit === 'kg' ? qty : d.unit === 'lbs' ? qty * 0.453 : qty * 0.3;
       return sum + kgFactor;
     }, 0);
 
@@ -39,44 +26,43 @@ const getDashboardData = async (req, res) => {
       donationsCompleted: completedDonations.length,
     };
 
-    // Format donations for the frontend
     const formatDonation = (d) => ({
-      id: d._id.toString(),
-      donorId: d.donorId.toString(),
-      donorName: d.donorName,
-      donorAvatar: d.donorAvatar,
+      id: String(d.id),
+      donorId: String(d.donor_id),
+      donorName: d.donor_name,
+      donorAvatar: d.donor_avatar || '',
       title: d.title,
-      foodType: d.foodType,
-      quantity: d.quantity,
+      foodType: d.food_type,
+      quantity: parseFloat(d.quantity),
       unit: d.unit,
       status: d.status,
-      location: d.location,
-      pickupTimeStart: d.pickupTimeStart.toISOString(),
-      pickupTimeEnd: d.pickupTimeEnd.toISOString(),
-      expiryDate: d.expiryDate.toISOString(),
+      location: { lat: parseFloat(d.location_lat), lng: parseFloat(d.location_lng), address: d.location_address },
+      pickupTimeStart: d.pickup_time_start instanceof Date ? d.pickup_time_start.toISOString() : d.pickup_time_start,
+      pickupTimeEnd: d.pickup_time_end instanceof Date ? d.pickup_time_end.toISOString() : d.pickup_time_end,
+      expiryDate: d.expiry_date instanceof Date ? d.expiry_date.toISOString() : d.expiry_date,
       description: d.description,
-      createdAt: d.createdAt.toISOString(),
+      createdAt: d.created_at instanceof Date ? d.created_at.toISOString() : d.created_at,
     });
 
     const formatRequest = (r) => ({
-      id: r._id.toString(),
-      receiverId: r.receiverId.toString(),
-      receiverName: r.receiverName,
-      donationId: r.donationId.toString(),
-      donationTitle: r.donationTitle,
+      id: String(r.id),
+      receiverId: String(r.receiver_id),
+      receiverName: r.receiver_name,
+      donationId: String(r.donation_id),
+      donationTitle: r.donation_title,
       status: r.status,
-      message: r.message,
-      createdAt: r.createdAt.toISOString(),
-      respondedAt: r.respondedAt ? r.respondedAt.toISOString() : undefined,
+      message: r.message || '',
+      createdAt: r.created_at instanceof Date ? r.created_at.toISOString() : r.created_at,
+      respondedAt: r.responded_at ? (r.responded_at instanceof Date ? r.responded_at.toISOString() : r.responded_at) : undefined,
     });
 
     res.json({
       success: true,
       data: {
         userStats: impactStats,
-        myDonations: myDonations.map(formatDonation),
-        myRequests: myRequests.map(formatRequest),
-        availableDonations: availableDonations.map(formatDonation),
+        myDonations: myDonationsRes.rows.map(formatDonation),
+        myRequests: myRequestsRes.rows.map(formatRequest),
+        availableDonations: availableDonationsRes.rows.map(formatDonation),
       },
     });
   } catch (error) {
@@ -85,25 +71,23 @@ const getDashboardData = async (req, res) => {
   }
 };
 
-// GET /api/dashboard/stats — donation statistics for the logged-in user
 const getUserStats = async (req, res) => {
   try {
-    const userId = req.user._id;
-
-    const [totalDonations, activeDonations, completedDonations, totalRequests] = await Promise.all([
-      Donation.countDocuments({ donorId: userId }),
-      Donation.countDocuments({ donorId: userId, status: 'available' }),
-      Donation.countDocuments({ donorId: userId, status: { $in: ['delivered', 'claimed'] } }),
-      Request.countDocuments({ receiverId: userId }),
+    const userId = req.user.id;
+    const [total, active, completed, requests] = await Promise.all([
+      pool.query('SELECT COUNT(*) FROM donations WHERE donor_id=$1', [userId]),
+      pool.query(`SELECT COUNT(*) FROM donations WHERE donor_id=$1 AND status='available'`, [userId]),
+      pool.query(`SELECT COUNT(*) FROM donations WHERE donor_id=$1 AND status IN ('delivered','claimed')`, [userId]),
+      pool.query('SELECT COUNT(*) FROM requests WHERE receiver_id=$1', [userId]),
     ]);
 
     res.json({
       success: true,
       stats: {
-        totalDonations,
-        activeDonations,
-        completedDonations,
-        totalRequests,
+        totalDonations: parseInt(total.rows[0].count, 10),
+        activeDonations: parseInt(active.rows[0].count, 10),
+        completedDonations: parseInt(completed.rows[0].count, 10),
+        totalRequests: parseInt(requests.rows[0].count, 10),
       },
     });
   } catch (error) {
@@ -112,18 +96,17 @@ const getUserStats = async (req, res) => {
   }
 };
 
-// GET /api/dashboard/platform — platform-wide impact metrics
 const getPlatformStats = async (req, res) => {
   try {
-    const [totalDonations, totalUsers, deliveredDonations] = await Promise.all([
-      Donation.countDocuments(),
-      User.countDocuments(),
-      Donation.find({ status: { $in: ['delivered', 'claimed', 'picked_up'] } }),
+    const [totalDonationsRes, totalUsersRes, deliveredRes] = await Promise.all([
+      pool.query('SELECT COUNT(*) FROM donations'),
+      pool.query('SELECT COUNT(*) FROM users'),
+      pool.query(`SELECT quantity, unit FROM donations WHERE status IN ('delivered','claimed','picked_up')`),
     ]);
 
-    // Aggregate platform-wide impact
-    const totalKg = deliveredDonations.reduce((sum, d) => {
-      const kgFactor = d.unit === 'kg' ? d.quantity : d.unit === 'lbs' ? d.quantity * 0.453 : d.quantity * 0.3;
+    const totalKg = deliveredRes.rows.reduce((sum, d) => {
+      const qty = parseFloat(d.quantity);
+      const kgFactor = d.unit === 'kg' ? qty : d.unit === 'lbs' ? qty * 0.453 : qty * 0.3;
       return sum + kgFactor;
     }, 0);
 
@@ -134,9 +117,9 @@ const getPlatformStats = async (req, res) => {
         foodWasteReduced: parseFloat(totalKg.toFixed(1)),
         peopleHelped: Math.round(totalKg * 0.8),
         co2Reduced: parseFloat((totalKg * 0.75).toFixed(2)),
-        donationsCompleted: deliveredDonations.length,
-        totalDonations,
-        totalUsers,
+        donationsCompleted: deliveredRes.rows.length,
+        totalDonations: parseInt(totalDonationsRes.rows[0].count, 10),
+        totalUsers: parseInt(totalUsersRes.rows[0].count, 10),
       },
     });
   } catch (error) {

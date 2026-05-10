@@ -1,58 +1,58 @@
-const Notification = require('../models/Notification');
+const { pool } = require('../config/db');
 
-// Helper used by other controllers to create notifications without blocking the response
 const createNotification = async ({ userId, type, title, message, link = '' }) => {
   try {
-    await Notification.create({ userId, type, title, message, link });
+    await pool.query(
+      `INSERT INTO notifications (user_id, type, title, message, link) VALUES ($1,$2,$3,$4,$5)`,
+      [userId, type, title, message, link]
+    );
   } catch (err) {
     console.error('Failed to create notification:', err.message);
   }
 };
 
-// Helper: bulk-create notifications for multiple users (e.g. broadcast to all receivers)
 const createNotificationsForMany = async (userIds, { type, title, message, link = '' }) => {
   try {
     if (!userIds || userIds.length === 0) return;
-    const docs = userIds.map((userId) => ({ userId, type, title, message, link }));
-    await Notification.insertMany(docs, { ordered: false });
+    const values = userIds.map((_, i) => `($${i * 5 + 1},$${i * 5 + 2},$${i * 5 + 3},$${i * 5 + 4},$${i * 5 + 5})`).join(',');
+    const params = userIds.flatMap((uid) => [uid, type, title, message, link]);
+    await pool.query(`INSERT INTO notifications (user_id, type, title, message, link) VALUES ${values}`, params);
   } catch (err) {
     console.error('Failed to bulk-create notifications:', err.message);
   }
 };
 
-// GET /api/notifications — fetch notifications for the logged-in user
 const getNotifications = async (req, res) => {
   try {
-    const notifications = await Notification.find({ userId: req.user._id })
-      .sort({ createdAt: -1 })
-      .limit(30);
+    const notifResult = await pool.query(
+      `SELECT * FROM notifications WHERE user_id=$1 ORDER BY created_at DESC LIMIT 30`,
+      [req.user.id]
+    );
+    const countResult = await pool.query(
+      `SELECT COUNT(*) FROM notifications WHERE user_id=$1 AND read=false`,
+      [req.user.id]
+    );
 
-    const unreadCount = await Notification.countDocuments({ userId: req.user._id, read: false });
-
-    const formatted = notifications.map((n) => ({
-      id: n._id.toString(),
+    const formatted = notifResult.rows.map((n) => ({
+      id: String(n.id),
       type: n.type,
       title: n.title,
       message: n.message,
       read: n.read,
-      link: n.link,
-      createdAt: n.createdAt.toISOString(),
+      link: n.link || '',
+      createdAt: n.created_at instanceof Date ? n.created_at.toISOString() : n.created_at,
     }));
 
-    res.json({ success: true, notifications: formatted, unreadCount });
+    res.json({ success: true, notifications: formatted, unreadCount: parseInt(countResult.rows[0].count, 10) });
   } catch (error) {
     console.error('GetNotifications error:', error);
     res.status(500).json({ success: false, message: 'Server error' });
   }
 };
 
-// PATCH /api/notifications/:id/read — mark a single notification as read
 const markAsRead = async (req, res) => {
   try {
-    await Notification.findOneAndUpdate(
-      { _id: req.params.id, userId: req.user._id },
-      { read: true }
-    );
+    await pool.query(`UPDATE notifications SET read=true WHERE id=$1 AND user_id=$2`, [req.params.id, req.user.id]);
     res.json({ success: true });
   } catch (error) {
     console.error('MarkAsRead error:', error);
@@ -60,10 +60,9 @@ const markAsRead = async (req, res) => {
   }
 };
 
-// PATCH /api/notifications/read-all — mark all notifications as read
 const markAllAsRead = async (req, res) => {
   try {
-    await Notification.updateMany({ userId: req.user._id, read: false }, { read: true });
+    await pool.query(`UPDATE notifications SET read=true WHERE user_id=$1 AND read=false`, [req.user.id]);
     res.json({ success: true });
   } catch (error) {
     console.error('MarkAllAsRead error:', error);
@@ -71,10 +70,9 @@ const markAllAsRead = async (req, res) => {
   }
 };
 
-// DELETE /api/notifications — clear all notifications for the user
 const clearAll = async (req, res) => {
   try {
-    await Notification.deleteMany({ userId: req.user._id });
+    await pool.query(`DELETE FROM notifications WHERE user_id=$1`, [req.user.id]);
     res.json({ success: true });
   } catch (error) {
     console.error('ClearAll error:', error);
@@ -82,11 +80,4 @@ const clearAll = async (req, res) => {
   }
 };
 
-module.exports = {
-  createNotification,
-  createNotificationsForMany,
-  getNotifications,
-  markAsRead,
-  markAllAsRead,
-  clearAll,
-};
+module.exports = { createNotification, createNotificationsForMany, getNotifications, markAsRead, markAllAsRead, clearAll };

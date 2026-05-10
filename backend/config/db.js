@@ -1,23 +1,25 @@
-const mongoose = require('mongoose');
+const { Pool } = require('pg');
+
+const pool = new Pool({
+  connectionString: process.env.DATABASE_URL,
+  ssl: process.env.DATABASE_URL && process.env.DATABASE_URL.includes('sslmode=require')
+    ? { rejectUnauthorized: false }
+    : false,
+});
+
+pool.on('error', (err) => {
+  console.error('Unexpected PostgreSQL client error:', err.message);
+});
 
 const connectDB = async () => {
-  const uri = process.env.MONGODB_URI;
-
-  if (!uri) {
-    console.error('❌ MONGODB_URI environment variable is not set.');
-    process.exit(1);
-  }
-
   try {
-    const conn = await mongoose.connect(uri, {
-      serverSelectionTimeoutMS: 10000,
-    });
-    console.log(`✅ MongoDB connected: ${conn.connection.host}`);
+    const client = await pool.connect();
+    console.log('✅ PostgreSQL connected');
+    client.release();
   } catch (error) {
-    console.error(`❌ MongoDB connection error: ${error.message}`);
-    console.error('Tip: Make sure your Atlas cluster allows connections from 0.0.0.0/0 (all IPs).');
+    console.error('❌ PostgreSQL connection error:', error.message);
     process.exit(1);
   }
 };
 
-module.exports = connectDB;
+module.exports = { pool, connectDB };
